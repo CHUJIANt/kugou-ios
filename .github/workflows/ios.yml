@@ -22,7 +22,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: First run: import sources from mirror
+      - name: Import sources from mirror on first run
         run: |
           if [ ! -f tools/gen_pbxproj.py ]; then
             git clone --depth 1 https://github.com/qcmusic-hub/kugou-ios.git "$RUNNER_TEMP/mirror"
