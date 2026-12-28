@@ -4,19 +4,13 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      runner:
-        description: "macOS runner label"
-        required: false
-        default: "macos-26"
 
 permissions:
   contents: write
 
 jobs:
-  build:
-    runs-on: ${{ github.event.inputs.runner || 'macos-26' }}
-    timeout-minutes: 60
+  sync:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,8 +25,24 @@ jobs:
             git config user.email "41898218+github-actions[bot]@users.noreply.github.com"
             git add -A
             git commit -m "导入青岑音乐 0.11.0 源码"
+            git pull --rebase origin main
             git push origin HEAD:main
           fi
+
+  build:
+    needs: sync
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        # 同时排队 4 种 macOS 镜像，哪个先抢到机器就用哪个构建
+        runner: [macos-26, macos-26-intel, macos-15, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Toolchain
         run: |
@@ -67,23 +77,37 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: KugouIOS-unsigned-ipa
+          name: KugouIOS-unsigned-ipa-${{ matrix.runner }}
           path: out/KugouIOS-unsigned.ipa
           retention-days: 14
-
-      - name: Publish ipa to release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG=iOS-latest
-          NOTE="自动构建的未签名 IPA（$(date -u +%Y-%m-%dT%H:%MZ)，run #${GITHUB_RUN_NUMBER}）"
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "青岑音乐 · 最新未签名 IPA" --notes "$NOTE"
-          gh release upload "$TAG" out/KugouIOS-unsigned.ipa --clobber
 
       - name: Upload build log on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: build-log
+          name: build-log-${{ matrix.runner }}
           path: build.log
           retention-days: 7
+
+  publish:
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: KugouIOS-unsigned-ipa-*
+
+      - name: Publish ipa to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          IPA=$(find artifacts -name '*.ipa' | head -n 1)
+          if [ -z "$IPA" ]; then echo "没有构建产物"; exit 1; fi
+          ls -lh "$IPA"
+          sha256sum "$IPA"
+          TAG=iOS-latest
+          NOTE="自动构建的未签名 IPA（$(date -u +%Y-%m-%dT%H:%MZ)，run #${GITHUB_RUN_NUMBER}）"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "青岑音乐 · 最新未签名 IPA" --notes "$NOTE"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "$IPA" --clobber
