@@ -1,0 +1,89 @@
+name: ios-build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "macOS runner label"
+        required: false
+        default: "macos-26"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ${{ github.event.inputs.runner || 'macos-26' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: First run: import sources from mirror
+        run: |
+          if [ ! -f tools/gen_pbxproj.py ]; then
+            git clone --depth 1 https://github.com/qcmusic-hub/kugou-ios.git "$RUNNER_TEMP/mirror"
+            rsync -a --exclude .git --exclude .github --exclude out --exclude design "$RUNNER_TEMP/mirror"/ ./
+            git config user.name "github-actions[bot]"
+            git config user.email "41898218+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -m "导入青岑音乐 0.11.0 源码"
+            git push origin HEAD:main
+          fi
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Regenerate project file
+        run: python3 tools/gen_pbxproj.py
+
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project KugouIOS.xcodeproj \
+            -target KugouIOS \
+            -sdk iphoneos \
+            -configuration Release \
+            SYMROOT="$PWD/build" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log
+
+      - name: Package unsigned ipa
+        run: |
+          mkdir -p out/Payload
+          cp -R build/Release-iphoneos/KugouIOS.app out/Payload/
+          cd out
+          zip -qry KugouIOS-unsigned.ipa Payload
+          ls -lh KugouIOS-unsigned.ipa
+          shasum -a 256 KugouIOS-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KugouIOS-unsigned-ipa
+          path: out/KugouIOS-unsigned.ipa
+          retention-days: 14
+
+      - name: Publish ipa to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG=iOS-latest
+          NOTE="自动构建的未签名 IPA（$(date -u +%Y-%m-%dT%H:%MZ)，run #${GITHUB_RUN_NUMBER}）"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "青岑音乐 · 最新未签名 IPA" --notes "$NOTE"
+          gh release upload "$TAG" out/KugouIOS-unsigned.ipa --clobber
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          retention-days: 7
