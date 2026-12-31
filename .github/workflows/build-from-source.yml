@@ -73,6 +73,17 @@ jobs:
           path: build.log
           retention-days: 7
 
+      - name: Publish build log on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -f build.log ]; then
+            TAG=build-log
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "构建日志" --notes "最近一次失败构建的 xcodebuild 日志"
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" build.log --clobber
+          fi
+
   publish:
     needs: build
     if: always()
