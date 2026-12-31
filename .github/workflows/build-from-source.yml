@@ -23,9 +23,9 @@ jobs:
 
       - name: Fetch source archive
         run: |
-          curl -fsSL https://dl.cunc.top/ipa/src-0.12.2.tar.gz -o "$RUNNER_TEMP/src.tgz"
+          curl -fsSL https://codeload.github.com/qgwdcmtgsw-blip/qingcen-src/tar.gz/refs/heads/main -o "$RUNNER_TEMP/src.tgz"
           mkdir -p "$RUNNER_TEMP/src"
-          tar -xzf "$RUNNER_TEMP/src.tgz" -C "$RUNNER_TEMP/src"
+          tar -xzf "$RUNNER_TEMP/src.tgz" --strip-components=1 -C "$RUNNER_TEMP/src"
           rsync -a --delete --exclude .git --exclude .github "$RUNNER_TEMP/src"/ ./
 
       - name: Toolchain
